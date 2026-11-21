@@ -63,7 +63,7 @@ dist/mos_lens/             legacy alias (= zh-zh)
 | 9 | Light angle | `light_angle` | angle | 135° | 0–360 | 0° = right, 90° = up (screen space) |
 | 10 | Rim light | `rim` | slider | 45 % | 0–300 | Grazing-angle Fresnel, biased to the lit side |
 | 11 | Frost | `frost` | slider | 0 % | 0–100 | Mixes a half-res blur and softens shading |
-| 12 | Lens blur | `blur` | slider | 30 % | 0–100 | Blurs the refracted content inside the disc (shallow DOF / frosted glass); bevel and highlights stay sharp |
+| 12 | Lens blur | `blur` | slider | 12 % | 0–100 | Blurs the refracted content inside the disc (shallow DOF / frosted glass); bevel and highlights stay sharp |
 | 13 | Tint | `tint` | color | pale blue | — | Tints transmitted light only |
 | 14 | Tint amount | `tint_amount` | slider | 0 % | 0–100 | Tint mix |
 | 15 | Sampling | `sampling` | popup | Bilinear | 3 | Bilinear / Bicubic / Nearest |
