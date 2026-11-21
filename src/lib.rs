@@ -360,7 +360,7 @@ pub extern "C" fn ec_render(
                     a = s.a;
                 }
 
-                if !blur_buf.is_null() {
+                if !blur_buf.is_null() && (blur_gate > 0.0 || frost > 0.0) {
                     let soft = sample(
                         blur_buf,
                         bw as i32,

@@ -245,7 +245,7 @@ function baseParams() {
     light: 135,
     rim: 45,
     frost: 0,
-    blur: 30,
+    blur: 12,
     tint: [0.72, 0.88, 1.0, 1.0],
     tintAmount: 0,
     sampling: 0,

@@ -18,7 +18,7 @@ properties.
 | Author | MOSSLS |
 | Plug-in ABI | 1 (`ec_api_version` = 1) |
 | Manifest schema | 2 (parameter groups) |
-| Render parameters | 20 f64 (16 UI parameters; point/color are expanded) |
+| Render parameters | 21 f64 (17 UI parameters; point/color are expanded) |
 | Platform | EffectCraft desktop, effectcraft-cli |
 
 ## Install
@@ -47,8 +47,8 @@ dist/mos_lens/             legacy alias (= zh-zh)
 
 ## Parameters
 
-16 UI parameters; `Center` expands to x / y and `Tint` to r / g / b / a, so
-`ec_render` receives 20 f64 values.
+17 UI parameters; `Center` expands to x / y and `Tint` to r / g / b / a, so
+`ec_render` receives 21 f64 values.
 
 | # | Parameter | id | Type | Default | Range | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -63,14 +63,15 @@ dist/mos_lens/             legacy alias (= zh-zh)
 | 9 | Light angle | `light_angle` | angle | 135° | 0–360 | 0° = right, 90° = up (screen space) |
 | 10 | Rim light | `rim` | slider | 45 % | 0–300 | Grazing-angle Fresnel, biased to the lit side |
 | 11 | Frost | `frost` | slider | 0 % | 0–100 | Mixes a half-res blur and softens shading |
-| 12 | Tint | `tint` | color | pale blue | — | Tints transmitted light only |
-| 13 | Tint amount | `tint_amount` | slider | 0 % | 0–100 | Tint mix |
-| 14 | Sampling | `sampling` | popup | Bilinear | 3 | Bilinear / Bicubic / Nearest |
-| 15 | Edges | `edge_mode` | popup | Stretch | 4 | Stretch / Repeat / Mirror / Transparent |
-| 16 | Mix | `mix` | slider | 100 % | 0–100 | Blend with the original |
+| 12 | Lens blur | `blur` | slider | 30 % | 0–100 | Blurs the refracted content inside the disc (shallow DOF / frosted glass); bevel and highlights stay sharp |
+| 13 | Tint | `tint` | color | pale blue | — | Tints transmitted light only |
+| 14 | Tint amount | `tint_amount` | slider | 0 % | 0–100 | Tint mix |
+| 15 | Sampling | `sampling` | popup | Bilinear | 3 | Bilinear / Bicubic / Nearest |
+| 16 | Edges | `edge_mode` | popup | Stretch | 4 | Stretch / Repeat / Mirror / Transparent |
+| 17 | Mix | `mix` | slider | 100 % | 0–100 | Blend with the original |
 
-When refraction, frost and tint are all 0 and highlight / edge highlight / rim
-are off, the effect returns the source untouched.
+When refraction, frost, lens blur and tint are all 0 and highlight / edge
+highlight / rim are off, the effect returns the source untouched.
 
 ## Usage notes
 
@@ -82,8 +83,9 @@ are off, the effect returns the source untouched.
 - **Thick glass block**: `Bevel width` 25–45, `Edge feather` 8–20,
   `Edge highlight` 60–100. Wider bevels squeeze the background harder; above 70
   the fold ring becomes obvious.
-- **Frosted lens**: `Frost` 35–70, and drop `Highlight` / `Edge highlight` to
-  40–70 so the blurred layer does not keep a razor-sharp rim.
+- **Frosted lens**: `Lens blur` 40–70 blurs the refracted content, `Frost` 20–40
+  adds a little scattering; with both on, leave `Highlight` / `Edge highlight`
+  near their defaults so the bevel and highlights stay crisp.
 - **Acrylic**: `Tint amount` 15–30 with a pale blue/cyan tint, `Dispersion` 20–35.
 - **Dispersion** 10–25 % looks natural; above 45 % is a stylized prism effect with
   clear RGB separation at the edge.
@@ -135,7 +137,24 @@ continuously without integer steps), then sampled at the refracted coordinate
 and blended with the sharp result. Frost also reduces highlight / rim and
 flattens the relief, so the blurred layer does not keep a hard bright rim.
 
-**7. Lighting.** Blinn half-vector:
+**7. Lens blur.** It shares the same half-res blur layer as frost but has its own
+radius: `blur · 0.045 · min_dim · 0.5` (frost uses `0.035`). Only one layer is
+built, with `max(frost_radius, blur_radius)`, and none at all when both are 0.
+At render time the sharp image is sampled first (two chromatic samples with
+dispersion); if `blur > 0`, r/g/b/a are replaced by the blur layer sampled at the
+same displaced coordinate, so the whole refracted image inside the disc goes
+soft. Outside the disc nothing changes, and the boundary fades with the outer
+feather. Lens blur **does not** touch `sharp_k` / `soft_k`: normals, bevel,
+highlights and edge highlight still come from the sharp gradient, so the content
+blurs while the glass outline and speculars stay crisp.
+
+The difference: `blur` makes the refracted **content** soft (shallow DOF /
+frosted glass) with the radius controlling the amount, no proportional blend;
+`frost` additionally mixes a little of the blur layer into the result for a
+light scattering feel and softens the shading. They stack — `blur` 100 +
+`frost` 50 is a heavily blurred frosted lens.
+
+**8. Lighting.** Blinn half-vector:
 
 - broad, faint wet sheen: `(n·h)³²`;
 - sharp reflection: distance in slope space from the ideal reflection direction,
@@ -149,7 +168,7 @@ The additive light is attenuated by the refracted background luminance
 (`1 − 0.75·luma`): the glass can still glow on a dark background without burning
 the whole bevel to pure white on a bright one.
 
-**8. Output.** In premultiplied alpha, RGB is clamped to `[0, a]`, then blended
+**9. Output.** In premultiplied alpha, RGB is clamped to `[0, a]`, then blended
 with the original by `mix`.
 
 ## Performance
@@ -161,17 +180,18 @@ and PNG encoding:
 
 | Resolution | Default | Strong | Soft edge | Wide bevel | Frost 60% | Bicubic | No light |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 960×540 | 64 ms | 74 ms | 78 ms | 69 ms | 102 ms | 74 ms | 45 ms |
-| 1920×1080 | 310 ms | 282 ms | 321 ms | 268 ms | 444 ms | 279 ms | 156 ms |
+| 960×540 | 84 ms | 86 ms | 87 ms | 82 ms | 85 ms | 116 ms | 60 ms |
+| 1920×1080 | 440 ms | 422 ms | 414 ms | 426 ms | 549 ms | 554 ms | 297 ms |
 
 Dispersion 0 saves one sample; `Highlight / Edge highlight / Rim` all 0 skips the
-entire lighting block (about 30 % faster); frost is the most expensive option
-(half-res four-pass blur plus one extra sample).
+entire lighting block (about 30 % faster); frost and lens blur share one
+half-res four-pass blur layer, which is the most expensive option (plus one extra
+sample), but both together still build it only once.
 
 **Preview advice.** A full-resolution 1080p frame through the interpreter is not
 real-time. Dropping the playback resolution to **50 %** (1/4 of the pixels) is the
-single most effective lever; next is turning off frost, setting dispersion to 0,
-or switching from bicubic back to bilinear.
+single most effective lever; next is turning off frost / lens blur, setting
+dispersion to 0, or switching from bicubic back to bilinear.
 
 ## Layout
 
@@ -181,7 +201,7 @@ src/kit.rs            shared kernel: arena, std-free math, sampling, blur, gradi
 src/manifest.json     parameters and metadata (injected into the wasm data section at build time)
 src/i18n.json         four-language overlay
 build.js              localize manifest → cargo build → assemble dist
-tools/test_wasm.js    fake-host self-test: ABI, checks, 9 samples, per-frame timing
+tools/test_wasm.js    fake-host self-test: ABI, checks, 11 samples, per-frame timing
 tools/engine_check.jsx  real-engine smoke test: load → apply → render
 dist/                 installable artifacts
 ```
@@ -208,7 +228,8 @@ ffmpeg -i in.png -vf "scale=960:540:force_original_aspect_ratio=increase,crop=96
 The self-test covers: no wasm imports, API version, manifest id, `mix=0` returning
 the source byte-for-byte, two renders with identical parameters being identical,
 the default parameters changing enough pixels, the feather parameter actually
-changing the frame, and all-zero effect values returning the source.
+changing the frame, lens blur actually changing the frame, and all-zero effect
+values returning the source.
 
 Compile check (does not write dist; confirms no_std and no warnings):
 
@@ -239,7 +260,8 @@ Output goes to `tests/out/engine/`.
 - Dispersion uses two samples with G as the midpoint; above 60 % the green
   channel drifts slightly.
 - Frost is a half-res blur blend, not a BRDF; at high `frost` values detail is
-  flattened.
+  flattened. Lens blur only affects the lens footprint; `frost` keeps its
+  original whole-frame behaviour.
 - Lighting is additive; on an almost pure-white background the rim still sits
   near 1.0, it just no longer blows out the whole bevel.
 - `Edges = Transparent` with a large displacement can sample outside the frame

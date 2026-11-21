@@ -118,7 +118,7 @@
       "id": "blur",
       "name": "镜内模糊 %",
       "type": "slider",
-      "default": 30,
+      "default": 12,
       "min": 0,
       "max": 100,
       "decimals": 1,
