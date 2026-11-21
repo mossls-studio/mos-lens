@@ -181,7 +181,7 @@ and PNG encoding:
 | Resolution | Default | Strong | Soft edge | Wide bevel | Frost 60% | Bicubic | No light |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 960×540 | 84 ms | 86 ms | 87 ms | 82 ms | 85 ms | 116 ms | 60 ms |
-| 1920×1080 | 440 ms | 422 ms | 414 ms | 426 ms | 549 ms | 554 ms | 297 ms |
+| 1920×1080 | 330 ms | 317 ms | 315 ms | 310 ms | 363 ms | 339 ms | 221 ms |
 
 Dispersion 0 saves one sample; `Highlight / Edge highlight / Rim` all 0 skips the
 entire lighting block (about 30 % faster); frost and lens blur share one
