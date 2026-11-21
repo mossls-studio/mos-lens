@@ -1,0 +1,37 @@
+{
+  "category": { "zh": "MOS 形变", "en": "MOS Deform" },
+  "name": { "zh": "mos_透镜", "en": "mos_lens" },
+  "description": {
+    "zh": "一块圆形厚玻璃压在画面上：中心放大背景，边缘按可调宽度压边、按可调羽化收边，带色散、高光、边缘光与独立边缘高光。",
+    "en": "A thick circular glass disc pressed onto the frame: magnifies the center, with adjustable bevel width and edge feather, chromatic dispersion, surface highlights, rim light and a separate edge highlight."
+  },
+  "groups": {
+    "形态": { "zh": "形态", "en": "Shape" },
+    "质感": { "zh": "质感", "en": "Glass" },
+    "输出": { "zh": "输出", "en": "Output" }
+  },
+  "params": {
+    "amount": { "name": { "zh": "折射强度 %", "en": "Refraction %" } },
+    "size": { "name": { "zh": "镜片大小 %", "en": "Lens size %" } },
+    "anchor": { "name": { "zh": "中心", "en": "Center" } },
+    "edge_width": { "name": { "zh": "边缘宽度 %", "en": "Bevel width %" } },
+    "edge_feather": { "name": { "zh": "边缘羽化 %", "en": "Edge feather %" } },
+    "dispersion": { "name": { "zh": "色散 %", "en": "Dispersion %" } },
+    "highlight": { "name": { "zh": "高光 %", "en": "Highlight %" } },
+    "edge_highlight": { "name": { "zh": "边缘高光 %", "en": "Edge highlight %" } },
+    "light_angle": { "name": { "zh": "光照角度", "en": "Light angle" } },
+    "rim": { "name": { "zh": "边缘光 %", "en": "Rim light %" } },
+    "frost": { "name": { "zh": "磨砂 %", "en": "Frost %" } },
+    "tint": { "name": { "zh": "色调", "en": "Tint" } },
+    "tint_amount": { "name": { "zh": "染色 %", "en": "Tint amount %" } },
+    "sampling": {
+      "name": { "zh": "采样", "en": "Sampling" },
+      "options": { "zh": ["双线性", "双三次", "最近邻"], "en": ["Bilinear", "Bicubic", "Nearest"] }
+    },
+    "edge_mode": {
+      "name": { "zh": "边缘", "en": "Edges" },
+      "options": { "zh": ["拉伸边缘", "重复", "镜像", "透明"], "en": ["Stretch", "Repeat", "Mirror", "Transparent"] }
+    },
+    "mix": { "name": { "zh": "混合 %", "en": "Mix %" } }
+  }
+}
