@@ -111,7 +111,7 @@ pub extern "C" fn ec_render(
     if width <= 0 || height <= 0 || pixels == 0 || params == 0 {
         return 0;
     }
-    if nparams < 20 {
+    if nparams < 21 {
         return 1;
     }
     let w = width as usize;
@@ -147,17 +147,19 @@ pub extern "C" fn ec_render(
     let light_angle = p(9);
     let rim = clampf(p(10), 0.0, 300.0) * 0.01;
     let frost = clamp01(p(11) * 0.01);
-    let tint_r = clamp01(p(12));
-    let tint_g = clamp01(p(13));
-    let tint_b = clamp01(p(14));
-    let tint_amount = clamp01(p(16) * 0.01);
-    let sampling = p(17) as i32;
-    let edge = p(18) as i32;
-    let mix = clamp01(p(19) * 0.01);
+    let blur = clamp01(p(12) * 0.01);
+    let tint_r = clamp01(p(13));
+    let tint_g = clamp01(p(14));
+    let tint_b = clamp01(p(15));
+    let tint_amount = clamp01(p(17) * 0.01);
+    let sampling = p(18) as i32;
+    let edge = p(19) as i32;
+    let mix = clamp01(p(20) * 0.01);
 
     if mix <= 0.0
         || (amount <= 0.0
             && frost <= 0.0
+            && blur <= 0.0
             && tint_amount <= 0.0
             && highlight <= 0.0
             && edge_highlight <= 0.0
@@ -185,7 +187,7 @@ pub extern "C" fn ec_render(
     let mut blur_buf: *mut f32 = core::ptr::null_mut();
     let mut bw = 0usize;
     let mut bh = 0usize;
-    if frost > 0.001 {
+    if frost > 0.001 || blur > 0.001 {
         bw = maxf(2.0, floorf(wf * 0.5)) as usize;
         bh = maxf(2.0, floorf(hf * 0.5)) as usize;
         blur_buf = arena_alloc(bw * bh * 16) as *mut f32;
@@ -246,7 +248,11 @@ pub extern "C" fn ec_render(
                 }
                 by += 1;
             }
-            let radius = frost * 0.035 * min_dim * 0.5;
+            // 磨砂和镜内模糊共用这一份半分辨率模糊层，半径取两者较大值：
+            // 模糊层只建一次，逐像素最多采样一次。
+            let frost_radius = frost * 0.035 * min_dim * 0.5;
+            let blur_radius = blur * 0.045 * min_dim * 0.5;
+            let radius = maxf(frost_radius, blur_radius);
             blur_inplace(blur_buf, bw, bh, radius, pre);
         }
 
@@ -257,6 +263,11 @@ pub extern "C" fn ec_render(
         let disp_k = inv_g * disp_scale * soft_k;
         let rad_full = maxf(3.0, 0.5 * size * 0.01 * min_dim);
         let dmax = rad_full * 1.15;
+        // 镜内模糊只作用在镜片覆盖范围内：用与外缘羽化同一段过渡收边，
+        // 盘外保持原样，盘边不会出现一刀切的模糊边界。
+        let blur_feather = 0.01 + clamp01(edge_f * 0.01) * 0.55;
+        let inv_rad2 = 1.0 / (rad_full * rad_full);
+        let inv_mask_span = 1.0 / (1.0 - (1.0 - blur_feather) * (1.0 - blur_feather));
         let ca = dispersion * 0.10;
         let la = light_angle * PI / 180.0;
         let lx = fcos(la);
@@ -309,6 +320,14 @@ pub extern "C" fn ec_render(
                 let fxg = x as f32 + dx;
                 let fyg = y as f32 + dy;
 
+                let blur_gate = if blur > 0.0 {
+                    let cdx = x as f32 + 0.5 - ax;
+                    let cdy = y as f32 + 0.5 - ay;
+                    smoothstep01((1.0 - (cdx * cdx + cdy * cdy) * inv_rad2) * inv_mask_span)
+                } else {
+                    0.0
+                };
+
                 let (mut r, mut g, mut b, mut a);
                 if two_phase {
                     let sr = sample(
@@ -351,10 +370,22 @@ pub extern "C" fn ec_render(
                         fxg * 0.5,
                         fyg * 0.5,
                     );
-                    r += (soft.r - r) * frost;
-                    g += (soft.g - g) * frost;
-                    b += (soft.b - b) * frost;
-                    a += (soft.a - a) * frost;
+                    // 镜内模糊：镜片覆盖范围内整块内容换成模糊层，糊的程度
+                    // 由模糊半径决定；边界按外缘羽化淡出。压边、高光仍用
+                    // 下面的清晰梯度算。
+                    if blur_gate > 0.0 {
+                        r += (soft.r - r) * blur_gate;
+                        g += (soft.g - g) * blur_gate;
+                        b += (soft.b - b) * blur_gate;
+                        a += (soft.a - a) * blur_gate;
+                    }
+                    // 磨砂只负责轻散射感，在（可能已模糊的）结果上再混一点。
+                    if frost > 0.0 {
+                        r += (soft.r - r) * frost;
+                        g += (soft.g - g) * frost;
+                        b += (soft.b - b) * frost;
+                        a += (soft.a - a) * frost;
+                    }
                 }
 
                 if tint_k > 0.0 {

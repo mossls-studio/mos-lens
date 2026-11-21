@@ -115,6 +115,16 @@
       "group": "质感"
     },
     {
+      "id": "blur",
+      "name": "镜内模糊 %",
+      "type": "slider",
+      "default": 30,
+      "min": 0,
+      "max": 100,
+      "decimals": 1,
+      "group": "质感"
+    },
+    {
       "id": "tint",
       "name": "色调",
       "type": "color",

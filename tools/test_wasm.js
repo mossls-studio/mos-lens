@@ -245,6 +245,7 @@ function baseParams() {
     light: 135,
     rim: 45,
     frost: 0,
+    blur: 30,
     tint: [0.72, 0.88, 1.0, 1.0],
     tintAmount: 0,
     sampling: 0,
@@ -267,6 +268,7 @@ function flatten(d) {
     d.light,
     d.rim,
     d.frost,
+    d.blur,
     d.tint[0],
     d.tint[1],
     d.tint[2],
@@ -303,6 +305,12 @@ const CASES = [
   {
     name: '09-lens-edge-transparent',
     p: { edge: 3, amount: 190, size: 80, dispersion: 0 },
+  },
+  { name: '10-lens-blur', p: { blur: 60, frost: 0, dispersion: 8 } },
+  {
+    name: '11-lens-blur-frost',
+    p: { blur: 100, frost: 50, dispersion: 8 },
+    crop: [300, 110, 360, 320],
   },
 ];
 
@@ -372,6 +380,10 @@ function main() {
   const soft = renderRaw(Object.assign(baseParams(), { edgeFeather: 80 }));
   check('edge feather changes pixels', changedRatio(soft.pix, det0.pix, W * H) > 0.005);
 
+  const blurOff = renderRaw(Object.assign(baseParams(), { blur: 0 }));
+  const blurOn = renderRaw(Object.assign(baseParams(), { blur: 60 }));
+  check('lens blur changes pixels', changedRatio(blurOn.pix, blurOff.pix, W * H) > 0.05);
+
   const off = renderRaw(
     Object.assign(baseParams(), {
       amount: 0,
@@ -379,6 +391,7 @@ function main() {
       edgeHighlight: 0,
       rim: 0,
       frost: 0,
+      blur: 0,
       tintAmount: 0,
     })
   );

@@ -22,6 +22,7 @@
     "light_angle": { "name": { "zh": "光照角度", "en": "Light angle" } },
     "rim": { "name": { "zh": "边缘光 %", "en": "Rim light %" } },
     "frost": { "name": { "zh": "磨砂 %", "en": "Frost %" } },
+    "blur": { "name": { "zh": "镜内模糊 %", "en": "Lens blur %" } },
     "tint": { "name": { "zh": "色调", "en": "Tint" } },
     "tint_amount": { "name": { "zh": "染色 %", "en": "Tint amount %" } },
     "sampling": {
