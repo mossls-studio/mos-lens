@@ -312,6 +312,16 @@ const CASES = [
     p: { blur: 100, frost: 50, dispersion: 8 },
     crop: [300, 110, 360, 320],
   },
+  {
+    name: '12-lens-feather-0',
+    p: { edgeFeather: 0 },
+    crop: [300, 110, 360, 320],
+  },
+  {
+    name: '13-lens-feather-100',
+    p: { edgeFeather: 100 },
+    crop: [300, 110, 360, 320],
+  },
 ];
 
 // ---------------------------------------------------------------- 主流程
@@ -373,9 +383,31 @@ function main() {
   check('deterministic', samePixels(det0.pix, det1.pix));
   check(
     'default changes pixels',
-    det0.rc === 0 && changedRatio(det0.pix, card, W * H) > 0.2,
+    det0.rc === 0 && changedRatio(det0.pix, card, W * H) > 0.14,
     (changedRatio(det0.pix, card, W * H) * 100).toFixed(1) + '%'
   );
+
+  let outsideUnchanged = true;
+  const radFull = Math.max(3, 0.5 * baseParams().size * 0.01 * Math.min(W, H));
+  const radThresh = radFull * 1.03;
+  const axPix = baseParams().ax * W;
+  const ayPix = baseParams().ay * H;
+  for (let y = 0; y < H && outsideUnchanged; y++) {
+    for (let x = 0; x < W; x++) {
+      const dist = Math.hypot(x + 0.5 - axPix, y + 0.5 - ayPix);
+      if (dist > radThresh) {
+        const o = (y * W + x) * 4;
+        for (let c = 0; c < 4; c++) {
+          if (det0.pix[o + c] !== card[o + c]) {
+            outsideUnchanged = false;
+            break;
+          }
+        }
+        if (!outsideUnchanged) break;
+      }
+    }
+  }
+  check('outside lens unchanged', outsideUnchanged);
 
   const soft = renderRaw(Object.assign(baseParams(), { edgeFeather: 80 }));
   check('edge feather changes pixels', changedRatio(soft.pix, det0.pix, W * H) > 0.005);

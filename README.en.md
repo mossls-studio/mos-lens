@@ -14,7 +14,7 @@ properties.
 | Effect ID | `mos.lens` |
 | Name | mos_lens |
 | Category | MOS Deform |
-| Version | 1.0.0 |
+| Version | 1.1.0 |
 | Author | MOSSLS |
 | Plug-in ABI | 1 (`ec_api_version` = 1) |
 | Manifest schema | 2 (parameter groups) |
@@ -97,79 +97,36 @@ highlight / rim are off, the effect returns the source untouched.
 
 ## Algorithm
 
-**1. Dome height field.** With normalized radius `q = r / R`, the dome is
-`h = 1 − q²`. The slope grows linearly with radius, so the whole disc pulls the
-background toward the center; center magnification is about
-`1 / (1 − 0.56) ≈ 2.3×`.
+**1. Per-pixel analytic circular lens.** Replaces the half-res height field and finite differences with exact per-pixel analytic geometry in normalized radius `q = r / R`, eliminating stair-stepping and outside-disc leakage (`q ≥ 1`).
 
-**2. Bevel.** Inside `q ∈ [1 − bw, 1]` a smooth bump `0.14 · 16 s² (1 − s)²`
-(`s` = normalized position in the bevel) is added. The bump flips the normal at
-the outermost rim, pushing samples outward and creating the compression ring of
-a real lens; both ends have zero derivative, so the bevel meets the dome without
-a crease. The amplitude is deliberately small: any higher and samples are pushed
-off-frame, leaving a ring of folded flecks.
+**2. Unified monotonic convex lens curve.** Center magnification and rim transmission share a single monotonic radial pull curve:
 
-**3. Outer feather.** The height is multiplied by a `smoothstep` over the last
-`feather` fraction of the radius, so the boundary reaches zero smoothly. At
-least one grid cell of feather is kept to avoid a hard cut.
+```
+pull_raw = (0.58·q + bw·0.42·b_curve(q)) · amount · soft_k · disp_m
+pull     = (0.90 · pull_raw) / (0.90 + pull_raw)
+```
 
-The height field is generated at **half resolution** (it is a low-frequency
-surface, saving 4× the work) and bilinearly interpolated back to full
-resolution. After computing gradients, a ~1.5 px low-pass is applied: a
-half-res height field is piecewise linear, and a high-curvature bevel would
-otherwise show concentric stair-steps. The low-pass smooths the normals.
+`b_curve(q)` smoothly raises peripheral refraction across `q ∈ [1 − (0.14 + 0.56·bw), 1]` without flipping the normal, fusing magnification and peripheral transmission seamlessly without a split inner/outer double ring.
 
-**4. Gradient → normal.** The height field is replaced in place by `∂h/∂x`, with
-`∂h/∂y` stored separately. At render time the gradient is read bilinearly:
-displacement `d = (gx, gy) · disp`, normal `n = normalize(−gx·k, −gy·k, 1)`.
-For the dome the gradient points outward, so samples are pulled toward the
-center — the disc **magnifies**.
+**3. In-lens feathering.** `Edge feather` operates strictly inside the disc (`q < 1.0`). When feather is active, displacement eases smoothly to zero across `smoothstep((1 − q) / (0.78·feather))` while blur and lighting fade along the same mask without wide alpha ghosting, leaving everything outside untouched.
 
-**5. Dispersion.** R uses `1 − ca` times the displacement, B uses `1 + ca`, and
+**4. Dispersion.** R uses `1 − ca` times the displacement, B uses `1 + ca`, and
 G is the midpoint of the two samples. Only two samples instead of three: the
 error of the midpoint approximation is invisible in 8-bit output at sane
 dispersion values. When dispersion is on, the two chromatic samples stay
 bilinear; only the main sample follows the `Sampling` option.
 
-**6. Frost.** The source is downsampled 2×, blurred with four box passes
-(prefix sums plus fractional edge interpolation, so the radius changes
-continuously without integer steps), then sampled at the refracted coordinate
-and blended with the sharp result. Frost also reduces highlight / rim and
-flattens the relief, so the blurred layer does not keep a hard bright rim.
+**5. Frost, soft refraction prefilter, and lens blur.** The source is downsampled 2× and blurred with four box passes, taking the maximum radius across `frost · 0.035 · min_dim · 0.5`, `blur · 0.045 · min_dim · 0.5`, and a gentle optical refraction prefilter `clamp(0.0042 · min_dim · 0.5 · min(amt, 1.5), 0.75, 2.8)`. When `blur > 0`, the refracted lens interior uses the blur layer uniformly; when `blur = 0` and refraction is active, the blur layer blends softly by `clamp01(0.15 + 0.55 q²)` to keep curved rim refraction smooth without excessive fine-detail aliasing; `frost` additionally blends globally and softens relief.
 
-**7. Lens blur.** It shares the same half-res blur layer as frost but has its own
-radius: `blur · 0.045 · min_dim · 0.5` (frost uses `0.035`). Only one layer is
-built, with `max(frost_radius, blur_radius)`, and none at all when both are 0.
-At render time the sharp image is sampled first (two chromatic samples with
-dispersion); if `blur > 0`, r/g/b/a are replaced by the blur layer sampled at the
-same displaced coordinate, so the whole refracted image inside the disc goes
-soft. Outside the disc nothing changes, and the boundary fades with the outer
-feather. Lens blur **does not** touch `sharp_k` / `soft_k`: normals, bevel,
-highlights and edge highlight still come from the sharp gradient, so the content
-blurs while the glass outline and speculars stay crisp.
+**6. Lighting.** Zero lighting outside the disc; inside, restrained analytic shading uses slope `0.72·q + bw·1.15·b_curve(q)`:
 
-The difference: `blur` makes the refracted **content** soft (shallow DOF /
-frosted glass) with the radius controlling the amount, no proportional blend;
-`frost` additionally mixes a little of the blur layer into the result for a
-light scattering feel and softens the shading. They stack — `blur` 100 +
-`frost` 50 is a heavily blurred frosted lens.
+- soft dome sheen `(n·h)⁸ · smoothstep(2.2 q)` plus a smooth specular glint;
+- directional Fresnel rim `(1 − invn)²`, biased toward the light;
+- separate `Edge highlight`: a slender rim arc along the outer edge whose intensity does not blow out when `Edge feather` increases.
 
-**8. Lighting.** Blinn half-vector:
+Additive lighting is attenuated by refracted luminance (`1 − 0.72·luma`) to prevent overexposed white rings on bright backgrounds.
 
-- broad, faint wet sheen: `(n·h)³²`;
-- sharp reflection: distance in slope space from the ideal reflection direction,
-  smoothstepped into a few-pixel-wide glint;
-- Fresnel: Schlick’s fifth power, weighted toward the light so the bright rim
-  only appears on the lit side;
-- edge highlight: a separate ring once `n²` passes a threshold, controlled
-  independently by `Edge highlight`.
-
-The additive light is attenuated by the refracted background luminance
-(`1 − 0.75·luma`): the glass can still glow on a dark background without burning
-the whole bevel to pure white on a bright one.
-
-**9. Output.** In premultiplied alpha, RGB is clamped to `[0, a]`, then blended
-with the original by `mix`.
+**7. Output.** Blends inside the disc by the in-lens feather mask, clamps premultiplied RGB to `[0, a]`, and blends with the original by `mix`.
 
 ## Performance
 

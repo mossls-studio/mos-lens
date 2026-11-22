@@ -3,7 +3,7 @@
   "id": "mos.lens",
   "name": "mos_透镜",
   "category": "MOS 形变",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "MOSSLS",
   "description": "一块圆形厚玻璃压在画面上：中心放大背景，边缘按可调宽度压边、按可调羽化收边，带色散、高光、边缘光与独立边缘高光。",
   "params": [

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 MOSSLS
 //
-// mos_lens —— 玻璃透镜：一块圆形厚玻璃压在画面上，中心放大，边缘压边。
-// 高度场是抛物面穹顶 + 可调宽度的压边环 + 可调羽化的外缘；
-// 折射、色散、高光、边缘光、边缘高光各自独立。
+// mos_lens —— 玻璃透镜：一块圆形厚玻璃压在画面上，中心放大，边缘顺滑过渡。
+// 逐像素解析圆形透镜：单调凸透镜光学曲线把中心放大与边缘透射融为一体；
+// 羽化严格作用在透镜内部，镜外零泄漏；折射区带轻柔光学滤波，避免细节过锐或折返噪点。
 
 #![no_std]
 
@@ -37,63 +37,6 @@ pub extern "C" fn ec_manifest_len() -> i32 {
 #[no_mangle]
 pub extern "C" fn ec_alloc(n: i32) -> i32 {
     arena_reset(n.max(16) as usize)
-}
-
-// ---------------------------------------------------------------- 高度场
-
-/// 抛物面穹顶 + 压边 + 外缘羽化，返回 (折射基准尺度, 法线增益)。
-unsafe fn build_height(
-    hb: *mut f32,
-    gw: usize,
-    gh: usize,
-    size: f32,
-    ax: f32,
-    ay: f32,
-    edge_w: f32,
-    edge_f: f32,
-    inv_g: f32,
-) -> (f32, f32) {
-    let wf = gw as f32;
-    let hf = gh as f32;
-    let min_full = minf(wf, hf) / inv_g;
-    let rad_full = maxf(3.0, 0.5 * size * 0.01 * min_full);
-    let rad = maxf(1.5, rad_full * inv_g);
-    let inv_r = 1.0 / rad;
-    let bw = clamp01(edge_w * 0.01) * 0.85;
-    // 羽化至少留 1 个网格像素，避免硬切。
-    let feather = 0.01 + clamp01(edge_f * 0.01) * 0.55;
-
-    let mut y = 0;
-    while y < gh {
-        let dy = (y as f32 + 0.5) - ay;
-        let row = y * gw;
-        let mut x = 0;
-        while x < gw {
-            let dx = (x as f32 + 0.5) - ax;
-            let q = sqrtf(dx * dx + dy * dy) * inv_r;
-            let v = if q >= 1.0 {
-                0.0
-            } else {
-                let mut h = 1.0 - q * q;
-                if bw > 0.02 {
-                    // 边缘压边：一圈正高度，让最外沿的法线反向，
-                    // 采样被推到外侧，形成透镜的压缩环。
-                    let s = clamp01((q - (1.0 - bw)) / bw);
-                    // 两端导数为 0 的平滑鼓包：压边和穹顶接得上，不会留一圈折痕。
-                    // 幅度只取 0.14：再高采样会被推到画面外，压边里全是折返的碎点。
-                    let bump = 16.0 * s * s * (1.0 - s) * (1.0 - s);
-                    h += 0.14 * bump;
-                }
-                // 外缘羽化：在最后一段半径里平滑归零，边界不再是刀切。
-                h * smoothstep01((1.0 - q) / feather)
-            };
-            *hb.add(row + x) = v;
-            x += 1;
-        }
-        y += 1;
-    }
-    // k = 2·disp/R² ≈ 0.56，中心约 2.3× 放大。
-    (0.28 * rad_full * rad_full, 0.6 * rad)
 }
 
 // ---------------------------------------------------------------- 渲染
@@ -171,27 +114,23 @@ pub extern "C" fn ec_render(
     let wi = w as i32;
     let hi = h as i32;
     let n4 = n * 4;
-    let inv_g = 0.5;
-    let gw = maxf(2.0, floorf(wf * inv_g)) as usize;
-    let gh = maxf(2.0, floorf(hf * inv_g)) as usize;
-    let gn = gw * gh;
+    let amt = amount * 0.01;
 
-    let hbuf = arena_alloc(gn * 4) as *mut f32;
-    let gbuf = arena_alloc(gn * 4) as *mut f32;
     let src = arena_alloc(n * 16) as *mut f32;
-    let long = if w > h { w } else { h };
-    let pre = arena_alloc((long + 1) * 16) as *mut f32;
-    if hbuf.is_null() || gbuf.is_null() || src.is_null() || pre.is_null() {
+    if src.is_null() {
         return 1;
     }
     let mut blur_buf: *mut f32 = core::ptr::null_mut();
-    let mut bw = 0usize;
-    let mut bh = 0usize;
-    if frost > 0.001 || blur > 0.001 {
-        bw = maxf(2.0, floorf(wf * 0.5)) as usize;
-        bh = maxf(2.0, floorf(hf * 0.5)) as usize;
-        blur_buf = arena_alloc(bw * bh * 16) as *mut f32;
-        if blur_buf.is_null() {
+    let mut pre: *mut f32 = core::ptr::null_mut();
+    let mut bw_pix = 0usize;
+    let mut bh_pix = 0usize;
+    if frost > 0.001 || blur > 0.001 || amount > 0.001 {
+        bw_pix = maxf(2.0, floorf(wf * 0.5)) as usize;
+        bh_pix = maxf(2.0, floorf(hf * 0.5)) as usize;
+        let long = if w > h { w } else { h };
+        pre = arena_alloc((long + 1) * 16) as *mut f32;
+        blur_buf = arena_alloc(bw_pix * bh_pix * 16) as *mut f32;
+        if pre.is_null() || blur_buf.is_null() {
             return 1;
         }
     }
@@ -203,38 +142,20 @@ pub extern "C" fn ec_render(
             i += 1;
         }
 
-        let (base_disp, normal_gain) = build_height(
-            hbuf,
-            gw,
-            gh,
-            size,
-            ax * inv_g,
-            ay * inv_g,
-            edge_w,
-            edge_f,
-            inv_g,
-        );
-        make_gradients(hbuf, gbuf, gw, gh);
-        // 半分辨率高度场是分片线性的，压边这种高曲率处直接插值会留下
-        // 一圈圈阶梯。给梯度做一次约 1 像素的低通，法线变平滑，
-        // 压边的“编织”噪声随之消失，代价只有半分辨率上的两趟扫描。
-        blur1_inplace(hbuf, gw, gh, 1.5, pre);
-        blur1_inplace(gbuf, gw, gh, 1.5, pre);
-
         if !blur_buf.is_null() {
             let mut by = 0;
-            while by < bh {
+            while by < bh_pix {
                 let sy0 = by * 2;
                 let sy1 = minf((sy0 + 1) as f32, hf - 1.0) as usize;
                 let mut bx = 0;
-                while bx < bw {
+                while bx < bw_pix {
                     let sx0 = bx * 2;
                     let sx1 = minf((sx0 + 1) as f32, wf - 1.0) as usize;
                     let o00 = (sy0 * w + sx0) * 4;
                     let o01 = (sy0 * w + sx1) * 4;
                     let o10 = (sy1 * w + sx0) * 4;
                     let o11 = (sy1 * w + sx1) * 4;
-                    let d = (by * bw + bx) * 4;
+                    let d = (by * bw_pix + bx) * 4;
                     let mut c = 0;
                     while c < 4 {
                         *blur_buf.add(d + c) = (*src.add(o00 + c)
@@ -248,26 +169,30 @@ pub extern "C" fn ec_render(
                 }
                 by += 1;
             }
-            // 磨砂和镜内模糊共用这一份半分辨率模糊层，半径取两者较大值：
-            // 模糊层只建一次，逐像素最多采样一次。
-            let frost_radius = frost * 0.035 * min_dim * 0.5;
-            let blur_radius = blur * 0.045 * min_dim * 0.5;
-            let radius = maxf(frost_radius, blur_radius);
-            blur_inplace(blur_buf, bw, bh, radius, pre);
+            // 柔和光学预滤波 + 镜内模糊 + 磨砂共用同一半分辨率模糊层。
+            let refract_soft_r = if amount > 0.001 {
+                clampf(0.0042 * min_dim * 0.5 * minf(amt, 1.5), 0.75, 2.8)
+            } else {
+                0.0
+            };
+            let frost_r = frost * 0.035 * min_dim * 0.5;
+            let blur_r = blur * 0.045 * min_dim * 0.5;
+            let radius = maxf(maxf(frost_r, blur_r), refract_soft_r);
+            blur_inplace(blur_buf, bw_pix, bh_pix, radius, pre);
         }
 
-        let amt = amount * 0.01;
-        let disp_scale = base_disp * amt;
         let sharp_k = 1.0 - frost * 0.75;
         let soft_k = 1.0 - frost * 0.35;
-        let disp_k = inv_g * disp_scale * soft_k;
         let rad_full = maxf(3.0, 0.5 * size * 0.01 * min_dim);
-        let dmax = rad_full * 1.15;
-        // 镜内模糊只作用在镜片覆盖范围内：用与外缘羽化同一段过渡收边，
-        // 盘外保持原样，盘边不会出现一刀切的模糊边界。
-        let blur_feather = 0.01 + clamp01(edge_f * 0.01) * 0.55;
-        let inv_rad2 = 1.0 / (rad_full * rad_full);
-        let inv_mask_span = 1.0 / (1.0 - (1.0 - blur_feather) * (1.0 - blur_feather));
+        let inv_rad = 1.0 / rad_full;
+        let rad2 = rad_full * rad_full;
+        let feath = clamp01(edge_f * 0.01);
+        let feath_w = feath * 0.78;
+        let soft_feather = feath_w >= 0.025;
+        let rim_center = 1.0 - feath_w * 0.30;
+        let bw = clamp01(edge_w * 0.01);
+        let bevel_start = 1.0 - (0.14 + 0.56 * bw);
+        let inv_bevel_span = 1.0 / maxf(1.0 - bevel_start, 0.01);
         let ca = dispersion * 0.10;
         let la = light_angle * PI / 180.0;
         let lx = fcos(la);
@@ -282,51 +207,117 @@ pub extern "C" fn ec_render(
         let tgy = hy / hz;
         let two_phase = ca > 0.005;
         let chroma_method = if sampling == 1 { 0 } else { sampling };
-        let edge_k = clamp01(edge_f * 0.01);
-        let ring_lo = 0.9 - edge_k * 0.45;
-        let ring_slope = 1.2 + edge_k * 1.2;
-        let gwi = gw as i32;
-        let ghi = gh as i32;
-        let gx_base = hbuf as *const f32;
-        let gy_base = gbuf as *const f32;
+        let rim_w = maxf(0.08, bw * 0.42);
+        let inv_rim_w = 1.0 / rim_w;
+        let has_light = highlight > 0.0 || rim > 0.0 || edge_highlight > 0.0;
+        let bwi = bw_pix as i32;
+        let bhi = bh_pix as i32;
 
         let mut y = 0;
         while y < h {
             let row = y * w;
-            let gy_pos = y as f32 * inv_g;
+            let cdy = y as f32 + 0.5 - ay;
+            let cdy2 = cdy * cdy;
             let mut x = 0;
             while x < w {
-                let i = row + x;
-                let (gx, gy) = grad_at(gx_base, gy_base, gwi, ghi, x as f32 * inv_g, gy_pos);
-                let o = i * 4;
+                let cdx = x as f32 + 0.5 - ax;
+                let r2 = cdx * cdx + cdy2;
+
+                // 镜外：若无全局磨砂和染色，直接跳过（零泄漏、零改动）。
+                if r2 >= rad2 {
+                    if frost > 0.0 || tint_k > 0.0 {
+                        let o = (row + x) * 4;
+                        let orr = *px.add(o);
+                        let org = *px.add(o + 1);
+                        let orb = *px.add(o + 2);
+                        let ora = *px.add(o + 3);
+                        let (mut r, mut g, mut b, mut a) = (orr, org, orb, ora);
+
+                        if !blur_buf.is_null() && frost > 0.0 {
+                            let soft = sample(
+                                blur_buf,
+                                bwi,
+                                bhi,
+                                edge,
+                                sampling,
+                                x as f32 * 0.5,
+                                y as f32 * 0.5,
+                            );
+                            r += (soft.r - r) * frost;
+                            g += (soft.g - g) * frost;
+                            b += (soft.b - b) * frost;
+                            a += (soft.a - a) * frost;
+                        }
+                        if tint_k > 0.0 {
+                            r *= 1.0 - tint_k + tint_r * tint_k;
+                            g *= 1.0 - tint_k + tint_g * tint_k;
+                            b *= 1.0 - tint_k + tint_b * tint_k;
+                        }
+                        if mix < 1.0 {
+                            r = orr + (r - orr) * mix;
+                            g = org + (g - org) * mix;
+                            b = orb + (b - orb) * mix;
+                            a = ora + (a - ora) * mix;
+                        }
+                        if a >= 0.0 {
+                            r = clampf(r, 0.0, a);
+                            g = clampf(g, 0.0, a);
+                            b = clampf(b, 0.0, a);
+                        } else {
+                            r = maxf(0.0, r);
+                            g = maxf(0.0, g);
+                            b = maxf(0.0, b);
+                            a = 0.0;
+                        }
+                        *px.add(o) = r;
+                        *px.add(o + 1) = g;
+                        *px.add(o + 2) = b;
+                        *px.add(o + 3) = a;
+                    }
+                    x += 1;
+                    continue;
+                }
+
+                let o = (row + x) * 4;
                 let orr = *px.add(o);
                 let org = *px.add(o + 1);
                 let orb = *px.add(o + 2);
                 let ora = *px.add(o + 3);
 
-                let mut dx = gx * disp_k;
-                let mut dy = gy * disp_k;
-                if dx > dmax {
-                    dx = dmax;
-                } else if dx < -dmax {
-                    dx = -dmax;
-                }
-                if dy > dmax {
-                    dy = dmax;
-                } else if dy < -dmax {
-                    dy = -dmax;
-                }
+                let rad_d = sqrtf(r2);
+                let q = rad_d * inv_rad;
+                let (ux, uy) = if rad_d > 1.0e-5 {
+                    (cdx / rad_d, cdy / rad_d)
+                } else {
+                    (0.0, 0.0)
+                };
+
+                // 镜内羽化遮罩：严格约束在 q < 1.0 的透镜内部。
+                // 分离空间变形与透明混合：有羽化时位移在羽化带内平滑归零，绝不与原图做宽范围透明重影混合。
+                let aa = smoothstep01((1.0 - q) * rad_full * 0.67);
+                let in_mask = if feath_w > 0.001 {
+                    smoothstep01((1.0 - q) / feath_w)
+                } else {
+                    1.0
+                };
+                let opt_mask = minf(aa, in_mask);
+                let (disp_m, edge_alpha) = if soft_feather {
+                    (in_mask, aa)
+                } else {
+                    (1.0, opt_mask)
+                };
+
+                // 统一单调凸透镜光学曲线：中心放大与边缘透射融为一体，无反折双环割裂。
+                let u_b = clamp01((q - bevel_start) * inv_bevel_span);
+                let b_curve = u_b * u_b * (2.0 - u_b);
+                let pull_raw = (0.58 * q + bw * 0.42 * b_curve) * amt * soft_k * disp_m;
+                let max_pull = 0.90;
+                let pull = (max_pull * pull_raw) / (max_pull + pull_raw);
+                let dx = -ux * (pull * rad_full);
+                let dy = -uy * (pull * rad_full);
 
                 let fxg = x as f32 + dx;
                 let fyg = y as f32 + dy;
-
-                let blur_gate = if blur > 0.0 {
-                    let cdx = x as f32 + 0.5 - ax;
-                    let cdy = y as f32 + 0.5 - ay;
-                    smoothstep01((1.0 - (cdx * cdx + cdy * cdy) * inv_rad2) * inv_mask_span)
-                } else {
-                    0.0
-                };
 
                 let (mut r, mut g, mut b, mut a);
                 if two_phase {
@@ -360,26 +351,24 @@ pub extern "C" fn ec_render(
                     a = s.a;
                 }
 
-                if !blur_buf.is_null() && (blur_gate > 0.0 || frost > 0.0) {
-                    let soft = sample(
-                        blur_buf,
-                        bw as i32,
-                        bh as i32,
-                        edge,
-                        sampling,
-                        fxg * 0.5,
-                        fyg * 0.5,
-                    );
-                    // 镜内模糊：镜片覆盖范围内整块内容换成模糊层，糊的程度
-                    // 由模糊半径决定；边界按外缘羽化淡出。压边、高光仍用
-                    // 下面的清晰梯度算。
-                    if blur_gate > 0.0 {
-                        r += (soft.r - r) * blur_gate;
-                        g += (soft.g - g) * blur_gate;
-                        b += (soft.b - b) * blur_gate;
-                        a += (soft.a - a) * blur_gate;
+                if !blur_buf.is_null() {
+                    let soft = sample(blur_buf, bwi, bhi, edge, sampling, fxg * 0.5, fyg * 0.5);
+                    if blur > 0.001 {
+                        // 镜内模糊：按羽化遮罩在同一折射坐标上平滑融回清晰采样，零重影。
+                        r += (soft.r - r) * opt_mask;
+                        g += (soft.g - g) * opt_mask;
+                        b += (soft.b - b) * opt_mask;
+                        a += (soft.a - a) * opt_mask;
+                    } else if amount > 0.001 {
+                        // 折射区与羽化过渡带轻柔滤波，防止细节过锐。
+                        let refract_soft = clamp01(0.14 + 0.50 * q * q + 0.30 * (1.0 - in_mask))
+                            * clamp01(amt)
+                            * opt_mask;
+                        r += (soft.r - r) * refract_soft;
+                        g += (soft.g - g) * refract_soft;
+                        b += (soft.b - b) * refract_soft;
+                        a += (soft.a - a) * refract_soft;
                     }
-                    // 磨砂只负责轻散射感，在（可能已模糊的）结果上再混一点。
                     if frost > 0.0 {
                         r += (soft.r - r) * frost;
                         g += (soft.g - g) * frost;
@@ -394,9 +383,10 @@ pub extern "C" fn ec_render(
                     b *= 1.0 - tint_k + tint_b * tint_k;
                 }
 
-                if highlight > 0.0 || rim > 0.0 || edge_highlight > 0.0 {
-                    let nx = -gx * normal_gain * soft_k;
-                    let ny = -gy * normal_gain * soft_k;
+                if has_light {
+                    let slope = (0.72 * q + bw * 1.15 * b_curve) * soft_k;
+                    let nx = ux * slope;
+                    let ny = uy * slope;
                     let n2 = nx * nx + ny * ny;
                     let invn = inv_sqrt(n2 + 1.0);
                     let ndh = (nx * hx + ny * hy + hz) * invn;
@@ -411,24 +401,55 @@ pub extern "C" fn ec_render(
                     let ddx = nx - tgx;
                     let ddy = ny - tgy;
                     let dd = sqrtf(ddx * ddx + ddy * ddy);
-                    let tt = clampf(1.0 - dd * 12.0, 0.0, 1.0);
-                    let glint = tt * tt * (3.0 - 2.0 * tt);
-                    // 亮背景上的玻璃只该被“提亮”，整圈烧成纯白就不像玻璃了。
-                    // 按折射后的亮度衰减叠加光，暗背景几乎不减。
+                    let glint = smoothstep01(clamp01(1.0 - dd * 4.0)) * 0.34;
                     let lum = clamp01(r * 0.299 + g * 0.587 + b * 0.114);
-                    let atten = 1.0 - 0.75 * lum;
-                    let spec = (sheen * 0.12 + glint * 0.55) * highlight * sharp_k;
+                    let atten = 1.0 - 0.72 * lum;
+                    let spec = (sheen * 0.08 * smoothstep01(q * 2.2) + glint) * highlight * sharp_k;
                     let g1 = 1.0 - invn;
-                    let g2 = g1 * g1;
-                    let g4 = g2 * g2;
-                    let fres = g4 * g1 * rim * (0.6 + 1.4 * dir) * sharp_k;
-                    let e = clamp01((n2 - ring_lo) * ring_slope);
-                    let e2 = e * e * (3.0 - 2.0 * e);
-                    let ring = e2 * edge_highlight * (0.12 + 0.88 * dir) * 0.55 * sharp_k;
-                    let light_k = a * atten;
+                    let fres = (g1 * g1) * 1.35 * rim * (0.25 + 0.75 * dir) * sharp_k;
+                    let rim_band = smoothstep01((q - (rim_center - rim_w)) * inv_rim_w) * opt_mask;
+                    let lit_dot = ux * lx + uy * ly;
+                    let lit_arc = clamp01(lit_dot * 0.65 + 0.35);
+                    let opp_arc = clamp01(-lit_dot);
+                    let ring = rim_band
+                        * rim_band
+                        * (lit_arc * 0.75 + opp_arc * opp_arc * 0.25)
+                        * 0.32
+                        * edge_highlight
+                        * sharp_k;
+                    let light_k = a * atten * opt_mask;
                     r += (spec * 0.98 + fres * 0.62 + ring * 0.90) * light_k;
                     g += (spec * 0.99 + fres * 0.76 + ring * 0.95) * light_k;
                     b += (spec * 1.00 + fres * 0.90 + ring * 1.00) * light_k;
+                }
+
+                // 仅在最外沿抗锯齿（或 0 羽化硬边）时与背景做窄混合，彻底消除宽羽化重影。
+                if edge_alpha < 1.0 {
+                    let (mut br, mut bg_g, mut bb, mut ba) = (orr, org, orb, ora);
+                    if !blur_buf.is_null() && frost > 0.0 {
+                        let soft = sample(
+                            blur_buf,
+                            bwi,
+                            bhi,
+                            edge,
+                            sampling,
+                            x as f32 * 0.5,
+                            y as f32 * 0.5,
+                        );
+                        br += (soft.r - br) * frost;
+                        bg_g += (soft.g - bg_g) * frost;
+                        bb += (soft.b - bb) * frost;
+                        ba += (soft.a - ba) * frost;
+                    }
+                    if tint_k > 0.0 {
+                        br *= 1.0 - tint_k + tint_r * tint_k;
+                        bg_g *= 1.0 - tint_k + tint_g * tint_k;
+                        bb *= 1.0 - tint_k + tint_b * tint_k;
+                    }
+                    r = br + (r - br) * edge_alpha;
+                    g = bg_g + (g - bg_g) * edge_alpha;
+                    b = bb + (b - bb) * edge_alpha;
+                    a = ba + (a - ba) * edge_alpha;
                 }
 
                 if mix < 1.0 {
