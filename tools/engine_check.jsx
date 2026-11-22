@@ -31,7 +31,7 @@ writeLn("apply -> " + JSON.stringify(res && res.params ? res.params : res));
 var shots = [
   ["01-default", 0, {}],
   ["02-offcenter-strong", 0, { anchor: [336, 243], amount: 190, size: 42, edge_highlight: 140 }],
-  ["03-soft-wide-edge", 0, { edge_width: 70, edge_feather: 65, amount: 120, rim: 60 }],
+  ["03-soft-wide-edge", 0, { center_flat: 55, edge_feather: 30, amount: 120, rim: 60 }],
 ];
 for (var i = 0; i < shots.length; i++) {
   var p = shots[i][2];

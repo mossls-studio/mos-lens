@@ -237,8 +237,8 @@ function baseParams() {
     size: 60,
     ax: 0.5,
     ay: 0.5,
-    edgeWidth: 22,
-    edgeFeather: 12,
+    centerFlat: 0,
+    edgeFeather: 15,
     dispersion: 12,
     highlight: 100,
     edgeHighlight: 75,
@@ -260,7 +260,7 @@ function flatten(d) {
     d.size,
     d.ax * W,
     d.ay * H,
-    d.edgeWidth,
+    d.centerFlat,
     d.edgeFeather,
     d.dispersion,
     d.highlight,
@@ -288,37 +288,42 @@ const CASES = [
   },
   {
     name: '03-lens-soft-edge',
-    p: { edgeWidth: 55, edgeFeather: 55, edgeHighlight: 120 },
+    p: { edgeFeather: 55, edgeHighlight: 120 },
     crop: [300, 110, 360, 320],
   },
   {
-    name: '04-lens-wide-edge',
-    p: { edgeWidth: 78, edgeFeather: 8, edgeHighlight: 170, amount: 130 },
+    name: '04-lens-flat-50',
+    p: { centerFlat: 50, edgeFeather: 15, amount: 120 },
+    crop: [300, 110, 360, 320],
   },
-  { name: '05-lens-frost', p: { frost: 60, dispersion: 8 } },
-  { name: '06-lens-bicubic', p: { sampling: 1, amount: 130 } },
-  { name: '07-lens-tint', p: { tint: [1.0, 0.55, 0.2, 1.0], tintAmount: 25, frost: 20 } },
   {
-    name: '08-lens-no-light',
+    name: '05-lens-flat-75',
+    p: { centerFlat: 75, edgeFeather: 15, amount: 140, blur: 0 },
+  },
+  { name: '06-lens-frost', p: { frost: 60, dispersion: 8 } },
+  { name: '07-lens-bicubic', p: { sampling: 1, amount: 130 } },
+  { name: '08-lens-tint', p: { tint: [1.0, 0.55, 0.2, 1.0], tintAmount: 25, frost: 20 } },
+  {
+    name: '09-lens-no-light',
     p: { highlight: 0, edgeHighlight: 0, rim: 0, dispersion: 0 },
   },
   {
-    name: '09-lens-edge-transparent',
+    name: '10-lens-edge-transparent',
     p: { edge: 3, amount: 190, size: 80, dispersion: 0 },
   },
-  { name: '10-lens-blur', p: { blur: 60, frost: 0, dispersion: 8 } },
+  { name: '11-lens-blur', p: { blur: 60, frost: 0, dispersion: 8 } },
   {
-    name: '11-lens-blur-frost',
+    name: '12-lens-blur-frost',
     p: { blur: 100, frost: 50, dispersion: 8 },
     crop: [300, 110, 360, 320],
   },
   {
-    name: '12-lens-feather-0',
+    name: '13-lens-feather-0',
     p: { edgeFeather: 0 },
     crop: [300, 110, 360, 320],
   },
   {
-    name: '13-lens-feather-100',
+    name: '14-lens-feather-100',
     p: { edgeFeather: 100 },
     crop: [300, 110, 360, 320],
   },
@@ -415,6 +420,39 @@ function main() {
   const blurOff = renderRaw(Object.assign(baseParams(), { blur: 0 }));
   const blurOn = renderRaw(Object.assign(baseParams(), { blur: 60 }));
   check('lens blur changes pixels', changedRatio(blurOn.pix, blurOff.pix, W * H) > 0.05);
+
+  const flat55 = renderRaw(Object.assign(baseParams(), { centerFlat: 55 }));
+  check('center_flat changes pixels', changedRatio(flat55.pix, det0.pix, W * H) > 0.02);
+
+  const flatCheck = renderRaw(
+    Object.assign(baseParams(), {
+      centerFlat: 60,
+      blur: 0,
+      frost: 0,
+      highlight: 0,
+      rim: 0,
+      edgeHighlight: 0,
+      tintAmount: 0,
+    })
+  );
+  let centerFlatUnchanged = true;
+  const flatThresh = radFull * 0.50;
+  for (let y = 0; y < H && centerFlatUnchanged; y++) {
+    for (let x = 0; x < W; x++) {
+      const dist = Math.hypot(x + 0.5 - axPix, y + 0.5 - ayPix);
+      if (dist < flatThresh) {
+        const o = (y * W + x) * 4;
+        for (let c = 0; c < 4; c++) {
+          if (flatCheck.pix[o + c] !== card[o + c]) {
+            centerFlatUnchanged = false;
+            break;
+          }
+        }
+        if (!centerFlatUnchanged) break;
+      }
+    }
+  }
+  check('center_flat keeps center flat', centerFlatUnchanged);
 
   const off = renderRaw(
     Object.assign(baseParams(), {

@@ -14,7 +14,7 @@ properties.
 | Effect ID | `mos.lens` |
 | Name | mos_lens |
 | Category | MOS Deform |
-| Version | 1.1.0 |
+| Version | 1.2.0 |
 | Author | MOSSLS |
 | Plug-in ABI | 1 (`ec_api_version` = 1) |
 | Manifest schema | 2 (parameter groups) |
@@ -52,11 +52,11 @@ dist/mos_lens/             legacy alias (= zh-zh)
 
 | # | Parameter | id | Type | Default | Range | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Refraction | `amount` | slider | 100 % | 0–300 | Total displacement; 100 % ≈ 2.3× center magnification |
+| 1 | Refraction | `amount` | slider | 100 % | 0–300 | Total displacement; 100 % gives natural spherical-cap convex magnification |
 | 2 | Lens size | `size` | slider | 60 % | 2–100 | Lens radius as a fraction of the short side |
 | 3 | Center | `anchor` | point | (0.5, 0.5) | 0–1 | Disc center in normalized coordinates |
-| 4 | Bevel width | `edge_width` | slider | 22 % | 0–100 | Bevel ring as a fraction of the radius; 0 = no bevel |
-| 5 | Edge feather | `edge_feather` | slider | 12 % | 0–100 | Width of the outer fade; higher = softer edge |
+| 4 | Center flat | `center_flat` | slider | 0 % | 0–90 | Flat center zone as a fraction of radius; 0 = pure convex lens, > 0 = flat-topped liquid glass |
+| 5 | Edge feather | `edge_feather` | slider | 15 % | 0–100 | Soft inner edge fade width; higher = softer liquid-glass rim |
 | 6 | Dispersion | `dispersion` | slider | 12 % | 0–100 | R / B refraction difference, edge rainbow |
 | 7 | Highlight | `highlight` | slider | 100 % | 0–300 | Wet sheen + sharp reflection |
 | 8 | Edge highlight | `edge_highlight` | slider | 75 % | 0–300 | Separate bright ring on the steep bevel |
@@ -78,11 +78,8 @@ highlight / rim are off, the effect returns the source untouched.
 - **Whole frame**: put the effect on an **adjustment layer** so everything below
   is composited first. On a single layer it can only move that layer's own pixels
   and large offsets get clipped at the layer bounds.
-- **Standard magnifier**: drag `Center` onto the subject, `Lens size` 30–60.
-  Refraction 100 % ≈ 2.3× center magnification; 140–200 gives a fisheye edge.
-- **Thick glass block**: `Bevel width` 25–45, `Edge feather` 8–20,
-  `Edge highlight` 60–100. Wider bevels squeeze the background harder; above 70
-  the fold ring becomes obvious.
+- **Pure convex lens**: keep `Center flat = 0 %`, drag `Center` onto the subject, `Lens size` 30–60 for natural spherical convex magnification.
+- **Flat-topped liquid glass**: raise `Center flat` to 40–75 % to keep the interior flat and crisp while bending only the outer shoulder; raise `Edge feather` to 25–60 % for a soft non-sharp liquid glass contour.
 - **Frosted lens**: `Lens blur` 40–70 blurs the refracted content, `Frost` 20–40
   adds a little scattering; with both on, leave `Highlight` / `Edge highlight`
   near their defaults so the bevel and highlights stay crisp.
@@ -97,18 +94,11 @@ highlight / rim are off, the effect returns the source untouched.
 
 ## Algorithm
 
-**1. Per-pixel analytic circular lens.** Replaces the half-res height field and finite differences with exact per-pixel analytic geometry in normalized radius `q = r / R`, eliminating stair-stepping and outside-disc leakage (`q ≥ 1`).
+**1. Per-pixel analytic spherical-cap convex lens.** Computes geometry at full resolution from normalized radius `q = r / R`, with zero stair-stepping and zero outside-disc leakage (`q ≥ 1`).
 
-**2. Unified monotonic convex lens curve.** Center magnification and rim transmission share a single monotonic radial pull curve:
+**2. Snell's-law convex curve + adjustable center flat zone.** With `u = 0` for `q ≤ flat` and `(q − flat) / (1 − flat)` for `q > flat`, the shoulder models a spherical cap (`sin θᵢ = 0.83 u`, `n = 1.5`) refracted via Snell's law (`tan δ = sin(θᵢ − θₜ) / cos(θᵢ − θₜ)`). Displacement stays strictly convex and monotonic toward the rim, never folding backward into a concave compression ring.
 
-```
-pull_raw = (0.58·q + bw·0.42·b_curve(q)) · amount · soft_k · disp_m
-pull     = (0.90 · pull_raw) / (0.90 + pull_raw)
-```
-
-`b_curve(q)` smoothly raises peripheral refraction across `q ∈ [1 − (0.14 + 0.56·bw), 1]` without flipping the normal, fusing magnification and peripheral transmission seamlessly without a split inner/outer double ring.
-
-**3. In-lens feathering.** `Edge feather` operates strictly inside the disc (`q < 1.0`). When feather is active, displacement eases smoothly to zero across `smoothstep((1 − q) / (0.78·feather))` while blur and lighting fade along the same mask without wide alpha ghosting, leaving everything outside untouched.
+**3. Soft in-lens liquid-glass edge.** `Edge feather` builds an inner fade `edge_mask` over `q ∈ [1 − 0.42·feather, 1]` that softens the glass edge smoothly into the background without distorting lens curvature, keeping outside untouched.
 
 **4. Dispersion.** R uses `1 − ca` times the displacement, B uses `1 + ca`, and
 G is the midpoint of the two samples. Only two samples instead of three: the
@@ -116,13 +106,13 @@ error of the midpoint approximation is invisible in 8-bit output at sane
 dispersion values. When dispersion is on, the two chromatic samples stay
 bilinear; only the main sample follows the `Sampling` option.
 
-**5. Frost, soft refraction prefilter, and lens blur.** The source is downsampled 2× and blurred with four box passes, taking the maximum radius across `frost · 0.035 · min_dim · 0.5`, `blur · 0.045 · min_dim · 0.5`, and a gentle optical refraction prefilter `clamp(0.0042 · min_dim · 0.5 · min(amt, 1.5), 0.75, 2.8)`. When `blur > 0`, the refracted lens interior uses the blur layer uniformly; when `blur = 0` and refraction is active, the blur layer blends softly by `clamp01(0.15 + 0.55 q²)` to keep curved rim refraction smooth without excessive fine-detail aliasing; `frost` additionally blends globally and softens relief.
+**5. Frost, soft refraction prefilter, and lens blur.** The source is downsampled 2× and blurred with four box passes, taking the maximum radius across `frost · 0.035 · min_dim · 0.5`, `blur · 0.045 · min_dim · 0.5`, and `clamp(0.0042 · min_dim · 0.5 · min(amt, 1.5), 0.75, 2.8)`. When `blur > 0`, the lens interior uses the blur layer uniformly; when `blur = 0`, the blur layer blends softly by `clamp01(0.65 u²)` only across the curved shoulder while keeping the center flat zone 100 % sharp.
 
-**6. Lighting.** Zero lighting outside the disc; inside, restrained analytic shading uses slope `0.72·q + bw·1.15·b_curve(q)`:
+**6. Lighting.** Zero lighting outside the disc and on the center flat zone (`u = 0`); along the curved shoulder, shading uses true spherical slope `sin θᵢ / cos θᵢ`:
 
-- soft dome sheen `(n·h)⁸ · smoothstep(2.2 q)` plus a smooth specular glint;
-- directional Fresnel rim `(1 − invn)²`, biased toward the light;
-- separate `Edge highlight`: a slender rim arc along the outer edge whose intensity does not blow out when `Edge feather` increases.
+- soft dome sheen `(n·h)⁸ · smoothstep(2.5 u)` plus a smooth specular glint;
+- directional Fresnel rim `(1 − cos θᵢ)²`, biased toward the light;
+- separate `Edge highlight`: a slender rim arc along `u > 0.68`.
 
 Additive lighting is attenuated by refracted luminance (`1 − 0.72·luma`) to prevent overexposed white rings on bright backgrounds.
 

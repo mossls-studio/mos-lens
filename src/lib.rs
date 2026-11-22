@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 MOSSLS
 //
-// mos_lens —— 玻璃透镜：一块圆形厚玻璃压在画面上，中心放大，边缘顺滑过渡。
-// 逐像素解析圆形透镜：单调凸透镜光学曲线把中心放大与边缘透射融为一体；
-// 羽化严格作用在透镜内部，镜外零泄漏；折射区带轻柔光学滤波，避免细节过锐或折返噪点。
+// mos_lens —— 圆形凸透镜（可调中心平面范围的液态玻璃）：
+// 严格按 Snell 折射定律的球冠凸透镜，单调放大绝不反折凹陷；
+// 支持调节中心平面范围（0% = 纯凸透镜，> 0% = 平顶液态玻璃），配合镜内柔和羽化不锐利。
 
 #![no_std]
 
@@ -82,7 +82,7 @@ pub extern "C" fn ec_render(
     let size = clampf(p(1), 0.0, 100.0);
     let ax = clampf(p(2), 0.0, wf - 1.0);
     let ay = clampf(p(3), 0.0, hf - 1.0);
-    let edge_w = clampf(p(4), 0.0, 100.0);
+    let center_flat = clampf(p(4), 0.0, 90.0) * 0.01;
     let edge_f = clampf(p(5), 0.0, 100.0);
     let dispersion = clamp01(p(6) * 0.01);
     let highlight = clampf(p(7), 0.0, 300.0) * 0.01;
@@ -186,13 +186,12 @@ pub extern "C" fn ec_render(
         let rad_full = maxf(3.0, 0.5 * size * 0.01 * min_dim);
         let inv_rad = 1.0 / rad_full;
         let rad2 = rad_full * rad_full;
+        let flat = center_flat;
+        let inv_shoulder = 1.0 / maxf(1.0 - flat, 0.02);
+        let cap_k = 0.83; // 球冠最大接触角约 56°，有界且严格凸面
+        let h_eff = rad_full * (0.30 + 0.85 * (1.0 - flat));
         let feath = clamp01(edge_f * 0.01);
-        let feath_w = feath * 0.78;
-        let soft_feather = feath_w >= 0.025;
-        let rim_center = 1.0 - feath_w * 0.30;
-        let bw = clamp01(edge_w * 0.01);
-        let bevel_start = 1.0 - (0.14 + 0.56 * bw);
-        let inv_bevel_span = 1.0 / maxf(1.0 - bevel_start, 0.01);
+        let feath_w = feath * 0.42;
         let ca = dispersion * 0.10;
         let la = light_angle * PI / 180.0;
         let lx = fcos(la);
@@ -207,8 +206,6 @@ pub extern "C" fn ec_render(
         let tgy = hy / hz;
         let two_phase = ca > 0.005;
         let chroma_method = if sampling == 1 { 0 } else { sampling };
-        let rim_w = maxf(0.08, bw * 0.42);
-        let inv_rim_w = 1.0 / rim_w;
         let has_light = highlight > 0.0 || rim > 0.0 || edge_highlight > 0.0;
         let bwi = bw_pix as i32;
         let bhi = bh_pix as i32;
@@ -292,29 +289,34 @@ pub extern "C" fn ec_render(
                     (0.0, 0.0)
                 };
 
-                // 镜内羽化遮罩：严格约束在 q < 1.0 的透镜内部。
-                // 分离空间变形与透明混合：有羽化时位移在羽化带内平滑归零，绝不与原图做宽范围透明重影混合。
-                let aa = smoothstep01((1.0 - q) * rad_full * 0.67);
-                let in_mask = if feath_w > 0.001 {
-                    smoothstep01((1.0 - q) / feath_w)
+                // 纯凸透镜几何（Snell 球冠折射）：中心平面 q <= flat 保持平坦，
+                // 外部肩部 u ∈ (0, 1] 单调弯曲，绝不在羽化带里往回反折凹陷。
+                let u = if q <= flat {
+                    0.0
                 } else {
-                    1.0
+                    (q - flat) * inv_shoulder
                 };
-                let opt_mask = minf(aa, in_mask);
-                let (disp_m, edge_alpha) = if soft_feather {
-                    (in_mask, aa)
-                } else {
-                    (1.0, opt_mask)
-                };
+                let sin_i = cap_k * u;
+                let cos_i = sqrtf(maxf(0.0, 1.0 - sin_i * sin_i));
+                let sin_t = sin_i * 0.666_666_7; // n_glass = 1.5
+                let cos_t = sqrtf(maxf(0.0, 1.0 - sin_t * sin_t));
+                let sin_d = sin_i * cos_t - cos_i * sin_t;
+                let cos_d = cos_i * cos_t + sin_i * sin_t;
+                let tan_d = sin_d / maxf(cos_d, 1.0e-4);
 
-                // 统一单调凸透镜光学曲线：中心放大与边缘透射融为一体，无反折双环割裂。
-                let u_b = clamp01((q - bevel_start) * inv_bevel_span);
-                let b_curve = u_b * u_b * (2.0 - u_b);
-                let pull_raw = (0.58 * q + bw * 0.42 * b_curve) * amt * soft_k * disp_m;
-                let max_pull = 0.90;
-                let pull = (max_pull * pull_raw) / (max_pull + pull_raw);
-                let dx = -ux * (pull * rad_full);
-                let dy = -uy * (pull * rad_full);
+                let disp_raw = h_eff * tan_d * amt * soft_k;
+                // 仅在极端高折射强度时平滑限幅，默认强度下保留完整 Snell 凸透镜曲线。
+                let lim = rad_d * 0.92;
+                let knee = 0.65 * lim;
+                let disp_r = if disp_raw <= knee {
+                    disp_raw
+                } else {
+                    let cap = 0.35 * lim;
+                    let ex = disp_raw - knee;
+                    knee + (cap * ex) / (cap + ex)
+                };
+                let dx = -ux * disp_r;
+                let dy = -uy * disp_r;
 
                 let fxg = x as f32 + dx;
                 let fyg = y as f32 + dy;
@@ -354,16 +356,14 @@ pub extern "C" fn ec_render(
                 if !blur_buf.is_null() {
                     let soft = sample(blur_buf, bwi, bhi, edge, sampling, fxg * 0.5, fyg * 0.5);
                     if blur > 0.001 {
-                        // 镜内模糊：按羽化遮罩在同一折射坐标上平滑融回清晰采样，零重影。
-                        r += (soft.r - r) * opt_mask;
-                        g += (soft.g - g) * opt_mask;
-                        b += (soft.b - b) * opt_mask;
-                        a += (soft.a - a) * opt_mask;
-                    } else if amount > 0.001 {
-                        // 折射区与羽化过渡带轻柔滤波，防止细节过锐。
-                        let refract_soft = clamp01(0.14 + 0.50 * q * q + 0.30 * (1.0 - in_mask))
-                            * clamp01(amt)
-                            * opt_mask;
+                        // 镜内模糊：整块透镜内容统一变虚。
+                        r = soft.r;
+                        g = soft.g;
+                        b = soft.b;
+                        a = soft.a;
+                    } else if amount > 0.001 && u > 0.0 {
+                        // 弯曲折射肩部轻柔滤波，中心平面保持 100% 清晰锐利。
+                        let refract_soft = clamp01(0.65 * u * u) * clamp01(amt);
                         r += (soft.r - r) * refract_soft;
                         g += (soft.g - g) * refract_soft;
                         b += (soft.b - b) * refract_soft;
@@ -383,8 +383,8 @@ pub extern "C" fn ec_render(
                     b *= 1.0 - tint_k + tint_b * tint_k;
                 }
 
-                if has_light {
-                    let slope = (0.72 * q + bw * 1.15 * b_curve) * soft_k;
+                if has_light && u > 0.0 {
+                    let slope = (sin_i / maxf(cos_i, 0.25)) * soft_k;
                     let nx = ux * slope;
                     let ny = uy * slope;
                     let n2 = nx * nx + ny * ny;
@@ -401,30 +401,36 @@ pub extern "C" fn ec_render(
                     let ddx = nx - tgx;
                     let ddy = ny - tgy;
                     let dd = sqrtf(ddx * ddx + ddy * ddy);
-                    let glint = smoothstep01(clamp01(1.0 - dd * 4.0)) * 0.34;
+                    let glint = smoothstep01(clamp01(1.0 - dd * 4.0)) * 0.36;
                     let lum = clamp01(r * 0.299 + g * 0.587 + b * 0.114);
                     let atten = 1.0 - 0.72 * lum;
-                    let spec = (sheen * 0.08 * smoothstep01(q * 2.2) + glint) * highlight * sharp_k;
-                    let g1 = 1.0 - invn;
-                    let fres = (g1 * g1) * 1.35 * rim * (0.25 + 0.75 * dir) * sharp_k;
-                    let rim_band = smoothstep01((q - (rim_center - rim_w)) * inv_rim_w) * opt_mask;
+                    let spec = (sheen * 0.08 * smoothstep01(u * 2.5) + glint) * highlight * sharp_k;
+                    let g1 = 1.0 - cos_i;
+                    let fres = (g1 * g1) * 1.15 * rim * (0.25 + 0.75 * dir) * sharp_k;
+                    let rim_band = smoothstep01((u - 0.68) * 3.125);
                     let lit_dot = ux * lx + uy * ly;
                     let lit_arc = clamp01(lit_dot * 0.65 + 0.35);
                     let opp_arc = clamp01(-lit_dot);
                     let ring = rim_band
                         * rim_band
-                        * (lit_arc * 0.75 + opp_arc * opp_arc * 0.25)
-                        * 0.32
+                        * (lit_arc * 0.78 + opp_arc * opp_arc * 0.22)
+                        * 0.30
                         * edge_highlight
                         * sharp_k;
-                    let light_k = a * atten * opt_mask;
+                    let light_k = a * atten;
                     r += (spec * 0.98 + fres * 0.62 + ring * 0.90) * light_k;
                     g += (spec * 0.99 + fres * 0.76 + ring * 0.95) * light_k;
                     b += (spec * 1.00 + fres * 0.90 + ring * 1.00) * light_k;
                 }
 
-                // 仅在最外沿抗锯齿（或 0 羽化硬边）时与背景做窄混合，彻底消除宽羽化重影。
-                if edge_alpha < 1.0 {
+                // 镜内液态玻璃柔化边缘：只柔化边界，不扭曲凸透镜光学曲线。
+                let aa = smoothstep01((1.0 - q) * rad_full * 0.67);
+                let edge_mask = if feath_w > 0.001 {
+                    minf(aa, smoothstep01((1.0 - q) / feath_w))
+                } else {
+                    aa
+                };
+                if edge_mask < 1.0 {
                     let (mut br, mut bg_g, mut bb, mut ba) = (orr, org, orb, ora);
                     if !blur_buf.is_null() && frost > 0.0 {
                         let soft = sample(
@@ -446,10 +452,10 @@ pub extern "C" fn ec_render(
                         bg_g *= 1.0 - tint_k + tint_g * tint_k;
                         bb *= 1.0 - tint_k + tint_b * tint_k;
                     }
-                    r = br + (r - br) * edge_alpha;
-                    g = bg_g + (g - bg_g) * edge_alpha;
-                    b = bb + (b - bb) * edge_alpha;
-                    a = ba + (a - ba) * edge_alpha;
+                    r = br + (r - br) * edge_mask;
+                    g = bg_g + (g - bg_g) * edge_mask;
+                    b = bb + (b - bb) * edge_mask;
+                    a = ba + (a - ba) * edge_mask;
                 }
 
                 if mix < 1.0 {

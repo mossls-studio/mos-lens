@@ -2,8 +2,8 @@
   "category": { "zh": "MOS 形变", "en": "MOS Deform" },
   "name": { "zh": "mos_透镜", "en": "mos_lens" },
   "description": {
-    "zh": "一块圆形厚玻璃压在画面上：中心放大背景，边缘按可调宽度压边、按可调羽化收边，带色散、高光、边缘光与独立边缘高光。",
-    "en": "A thick circular glass disc pressed onto the frame: magnifies the center, with adjustable bevel width and edge feather, chromatic dispersion, surface highlights, rim light and a separate edge highlight."
+    "zh": "一块真实折射的圆形凸透镜（可调中心平面范围的液态玻璃）：单调凸面折射不反折凹陷，中心平面可调从纯凸透镜到平顶玻璃过渡，配合镜内柔和羽化，带色散、高光、边缘光与独立边缘高光。",
+    "en": "A physically refracting circular convex lens (liquid glass with adjustable center flat zone): monotonic convex refraction with no concave foldback, smooth transition from pure convex dome to flat-topped glass, soft in-lens feathering, dispersion, highlights, rim light and edge highlight."
   },
   "groups": {
     "形态": { "zh": "形态", "en": "Shape" },
@@ -14,7 +14,7 @@
     "amount": { "name": { "zh": "折射强度 %", "en": "Refraction %" } },
     "size": { "name": { "zh": "镜片大小 %", "en": "Lens size %" } },
     "anchor": { "name": { "zh": "中心", "en": "Center" } },
-    "edge_width": { "name": { "zh": "边缘宽度 %", "en": "Bevel width %" } },
+    "center_flat": { "name": { "zh": "中心平面 %", "en": "Center flat %" } },
     "edge_feather": { "name": { "zh": "边缘羽化 %", "en": "Edge feather %" } },
     "dispersion": { "name": { "zh": "色散 %", "en": "Dispersion %" } },
     "highlight": { "name": { "zh": "高光 %", "en": "Highlight %" } },
