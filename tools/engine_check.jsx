@@ -1,37 +1,61 @@
-// 真引擎冒烟测试：加载 mos_lens.wasm → 建合成 → 在预合成层上应用 mos.lens → 出 3 张图。
-//   effectcraft-cli script tools/engine_check.jsx
-// 用预合成层而不是文字层：折射效果需要一整张不透明画面，稀疏 alpha 会出碎片。
-var PLUGIN = "D:\\mossls\\mos\\形变\\mos_液态\\mos_透镜\\dist\\zh-zh\\mos_lens.wasm";
+// 真引擎冒烟测试：扫描 mos_lens helper → 建 960×540 合成 → 测试圆形放大镜、星形、心形与自定义亮度/Alpha 图层 → 出 5 张图。
+// 运行：先在同进程扫描 helpers，再跑本脚本：
+//   effectcraft-cli run --commands - （effect.helpers.scan + script.run）
 var OUT = "D:\\mossls\\mos\\形变\\mos_液态\\mos_透镜\\tests\\out\\engine";
 var EFFECT = "mos.lens";
-app.run("effect.plugins.load", { path: PLUGIN });
+writeLn("helpers -> " + JSON.stringify(app.run("effect.helpers.list", {})));
 
-// 内层：背景 + 文字 + 色块，作为一整张画面
-var inner = app.project.items.addComp("lens_plate", 960, 540, 1, 1 / 30, 30);
-inner.layers.addSolid([0.05, 0.11, 0.25], "bg", 960, 540, 1);
-var card = inner.layers.addSolid([0.85, 0.42, 0.12], "card", 360, 220, 1);
+// 1. 背景板合成（颜色卡 + 大字，便于观察中心放大镜与边缘折射）
+var bgComp = app.project.items.addComp("lens_plate", 960, 540, 1, 1 / 30, 30);
+bgComp.layers.addSolid([0.05, 0.11, 0.25], "bg", 960, 540, 1);
+var card = bgComp.layers.addSolid([0.85, 0.42, 0.12], "card", 360, 220, 1);
 card.property("ADBE Transform Group").property("ADBE Position").setValue([300, 210]);
-var title = inner.layers.addText("MOS LENS");
-title.property("ADBE Transform Group").property("ADBE Position").setValue([480, 320]);
+var accent = bgComp.layers.addSolid([0.14, 0.72, 0.88], "accent", 380, 140, 1);
+accent.property("ADBE Transform Group").property("ADBE Position").setValue([670, 380]);
+var title = bgComp.layers.addText("MOS LENS");
+title.property("ADBE Transform Group").property("ADBE Position").setValue([480, 290]);
 var td = title.property("ADBE Text Properties").property("ADBE Text Document");
 var doc = td.value;
-doc.fontSize = 96;
+doc.fontSize = 104;
 doc.fillColor = [1, 0.95, 0.85];
 td.setValue(doc);
 
-// 外层：把内层当一整张画面，效果才能同时作用到背景和文字
+// 2. 自定义亮度贴图合成（黑底 + 白色大字）
+var lumaComp = app.project.items.addComp("lens_luma_map", 960, 540, 1, 1 / 30, 30);
+lumaComp.layers.addSolid([0.0, 0.0, 0.0], "black_bg", 960, 540, 1);
+var lumaTxt = lumaComp.layers.addText("GLASS");
+lumaTxt.property("ADBE Transform Group").property("ADBE Position").setValue([480, 290]);
+var ltd = lumaTxt.property("ADBE Text Properties").property("ADBE Text Document");
+var ldoc = ltd.value;
+ldoc.fontSize = 160;
+ldoc.fillColor = [1, 1, 1];
+ltd.setValue(ldoc);
+
+// 3. 自定义 Alpha 贴图合成（透明底 + 纯白图形块）
+var alphaComp = app.project.items.addComp("lens_alpha_map", 960, 540, 1, 1 / 30, 30);
+var badge = alphaComp.layers.addSolid([1, 1, 1], "badge", 420, 220, 1);
+badge.property("ADBE Transform Group").property("ADBE Position").setValue([480, 270]);
+var cap = alphaComp.layers.addSolid([1, 1, 1], "cap", 180, 320, 1);
+cap.property("ADBE Transform Group").property("ADBE Position").setValue([480, 270]);
+
+// 4. 主测试合成
 var c = app.project.items.addComp("lens_test", 960, 540, 1, 1 / 30, 30);
 c.openInViewer();
-var plate = c.layers.add(inner);
-plate.property("ADBE Transform Group").property("ADBE Position").setValue([480, 270]);
+var lumaLayer = c.layers.add(lumaComp);
+lumaLayer.enabled = false;
+var alphaLayer = c.layers.add(alphaComp);
+alphaLayer.enabled = false;
+var plate = c.layers.add(bgComp);
 
 var res = app.run("effect.apply", { layer: plate.id, effect: EFFECT });
 writeLn("apply -> " + JSON.stringify(res && res.params ? res.params : res));
 
 var shots = [
-  ["01-default", 0, {}],
-  ["02-offcenter-strong", 0, { anchor: [336, 243], amount: 190, size: 42, edge_highlight: 140 }],
-  ["03-soft-wide-edge", 0, { center_flat: 55, edge_feather: 30, amount: 120, rim: 60 }],
+  ["lens-01-circle-mag", 0, { shape: 0, size: 62, center_flat: 42, center_zoom: 165, edge_feather: 45, dispersion: 22 }],
+  ["lens-02-star", 0, { shape: 3, size: 70, sides: 5, star_inner: 48, roundness: 18, center_flat: 30, center_zoom: 135, edge_feather: 35 }],
+  ["lens-03-heart", 0, { shape: 4, size: 70, center_flat: 35, center_zoom: 140, edge_feather: 40, dispersion: 18 }],
+  ["lens-04-custom-luma", 0, { shape: 5, custom_layer: lumaLayer.id, custom_channel: 0, custom_threshold: 18, center_flat: 25, center_zoom: 135, edge_feather: 35, dispersion: 30 }],
+  ["lens-05-custom-alpha", 0, { shape: 5, custom_layer: alphaLayer.id, custom_channel: 1, custom_threshold: 18, center_flat: 35, center_zoom: 145, edge_feather: 40, dispersion: 25 }],
 ];
 for (var i = 0; i < shots.length; i++) {
   var p = shots[i][2];
@@ -41,7 +65,8 @@ for (var i = 0; i < shots.length; i++) {
     }
   }
   app.run("time.set", { time: shots[i][1] });
+  var t0 = new Date().getTime();
   var r = app.run("render.saveCurrentPreview", { comp: c.id, path: OUT + "\\" + shots[i][0] + ".png" });
-  writeLn(shots[i][0] + " -> " + JSON.stringify(r && r.path ? r.path : r));
+  writeLn(shots[i][0] + " -> " + (new Date().getTime() - t0) + "ms  " + JSON.stringify(r));
 }
 "done";

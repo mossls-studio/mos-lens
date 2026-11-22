@@ -1,0 +1,74 @@
+{
+  "category": {
+    "zh": "MOS 形变",
+    "en": "MOS Deform"
+  },
+  "name": {
+    "zh": "mos_透镜",
+    "en": "mos_lens"
+  },
+  "description": {
+    "zh": "真实折射的液态玻璃透镜（v2.0）：支持圆形、椭圆、多边形、星星、心形与自定义图层（按亮度或 Alpha 提取轮廓）；中心平面可单独放大成清晰放大镜效果，羽化控制中心平面到液态边缘的内部顺滑过渡，外轮廓始终保持锐利通透，并带色散、高光、边缘光、磨砂与镜内模糊。",
+    "en": "Physically refracting liquid glass lens (v2.0): Circle, Ellipse, Polygon, Star, Heart and Custom Layer (Luminance or Alpha contour extraction). Features an independently zoomable center plane (magnifying glass), internal transition feathering from the center plane to the curved glass shoulder while keeping the outer boundary crisp, plus dispersion, highlights, rim light, frost and in-lens blur."
+  },
+  "groups": {
+    "形态": { "zh": "形态", "en": "Shape" },
+    "自定义形状": { "zh": "自定义形状", "en": "Custom Shape" },
+    "质感": { "zh": "质感", "en": "Glass" },
+    "输出": { "zh": "输出", "en": "Output" }
+  },
+  "params": {
+    "shape": {
+      "name": { "zh": "形状", "en": "Shape" },
+      "options": {
+        "zh": ["圆形", "椭圆", "多边形", "星星", "心形", "自定义图层"],
+        "en": ["Circle", "Ellipse", "Polygon", "Star", "Heart", "Custom Layer"]
+      }
+    },
+    "size": { "name": { "zh": "镜片大小 %", "en": "Lens size %" } },
+    "anchor": { "name": { "zh": "中心", "en": "Center" } },
+    "aspect": { "name": { "zh": "宽高比 %", "en": "Aspect %" } },
+    "shape_angle": { "name": { "zh": "形状旋转", "en": "Shape rotation" } },
+    "sides": { "name": { "zh": "多边形/星角数", "en": "Polygon / star points" } },
+    "star_inner": { "name": { "zh": "星形内径 %", "en": "Star inner %" } },
+    "roundness": { "name": { "zh": "圆角 %", "en": "Roundness %" } },
+    "center_flat": { "name": { "zh": "中心平面 %", "en": "Center flat %" } },
+    "center_zoom": { "name": { "zh": "中心放大 %", "en": "Center zoom %" } },
+    "edge_feather": { "name": { "zh": "内过渡羽化 %", "en": "Inner transition feather %" } },
+    "custom_layer": { "name": { "zh": "自定义图层", "en": "Custom layer" } },
+    "custom_channel": {
+      "name": { "zh": "提取方式", "en": "Extract from" },
+      "options": {
+        "zh": ["亮度", "Alpha"],
+        "en": ["Luminance", "Alpha"]
+      }
+    },
+    "custom_invert": { "name": { "zh": "反转提取", "en": "Invert map" } },
+    "custom_threshold": { "name": { "zh": "边缘阈值 %", "en": "Edge threshold %" } },
+    "amount": { "name": { "zh": "折射强度 %", "en": "Refraction %" } },
+    "dispersion": { "name": { "zh": "色散 %", "en": "Dispersion %" } },
+    "highlight": { "name": { "zh": "高光 %", "en": "Highlight %" } },
+    "edge_highlight": { "name": { "zh": "边缘高光 %", "en": "Edge highlight %" } },
+    "light_angle": { "name": { "zh": "光照角度", "en": "Light angle" } },
+    "rim": { "name": { "zh": "边缘光 %", "en": "Rim light %" } },
+    "frost": { "name": { "zh": "磨砂 %", "en": "Frost %" } },
+    "blur": { "name": { "zh": "镜内模糊 %", "en": "Lens blur %" } },
+    "tint": { "name": { "zh": "色调", "en": "Tint" } },
+    "tint_amount": { "name": { "zh": "染色 %", "en": "Tint amount %" } },
+    "sampling": {
+      "name": { "zh": "采样", "en": "Sampling" },
+      "options": {
+        "zh": ["双线性", "双三次", "最近邻"],
+        "en": ["Bilinear", "Bicubic", "Nearest"]
+      }
+    },
+    "edge_mode": {
+      "name": { "zh": "边缘", "en": "Edges" },
+      "options": {
+        "zh": ["拉伸边缘", "重复", "镜像", "透明"],
+        "en": ["Stretch", "Repeat", "Mirror", "Transparent"]
+      }
+    },
+    "mix": { "name": { "zh": "混合 %", "en": "Mix %" } }
+  }
+}
